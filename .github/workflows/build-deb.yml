@@ -15,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Build package
         env:
           REPO_ROOT: ${{ github.workspace }}
-          OUTPUT: ${{ github.workspace }}/cardputer-cyw43439-monitor_${{ github.ref_name }}_arm64.deb
+          OUTPUT: ${{ github.workspace }}/cardputer-cyw43439-monitor_${{ github.run_number }}_arm64.deb
         run: |
           set -eu
           chmod +x scripts/build-deb.sh
@@ -38,14 +38,24 @@ jobs:
           test "$(dpkg-deb --field "$DEB" Package)" = "cardputer-cyw43439-monitor"
 
       - name: Upload package artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: cardputer-cyw43439-monitor-deb
           path: ./*.deb
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: ./*.deb
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v0.1.0-build.${GITHUB_RUN_NUMBER}"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./*.deb --clobber
+          else
+            gh release create "$TAG" ./*.deb --title "$TAG" --notes "Automated Debian package build."
+          fi
