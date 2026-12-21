@@ -4,7 +4,7 @@ Section: net
 Priority: optional
 Architecture: arm64
 Maintainer: Christian Gil <christian@christiangil.dev>
-Depends: kmod, iw, tcpdump, network-manager
+Depends: kmod, iw, tcpdump, network-manager, build-essential, patch, python3, xz-utils
 Description: Monitor mode support for CYW43439 on CardputerZero
  Native monitor mode for the internal CYW43439 WiFi chip on
  M5Stack CardputerZero (Linux ARM64). Includes patched firmware/module,

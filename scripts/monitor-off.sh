@@ -50,7 +50,7 @@ while (($#)); do
     esac
 done
 IFACE=${POS[0]:-wlan0}
-CONN=${POS[1]-}
+CONN=${POS[1]-Manda Carallo}
 
 [[ $IFACE =~ ^[A-Za-z0-9_.:-]+$ ]] || die "Nombre de interfaz no válido: $IFACE"
 [[ $IFACE != eth* ]] || die "Estos scripts nunca tocan $IFACE; use la interfaz WiFi (wlan0)."

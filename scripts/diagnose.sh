@@ -49,7 +49,7 @@ mm_require_host
 KVER=$(uname -r)
 STATE_DIR=$(mm_syspath /var/lib/modo-monitor)
 OK_FILE=$(mm_syspath /run/modo-monitor/ok)
-LOG=$(mm_syspath /home/[user]/backup-modo-monitor/rollback.log)
+LOG=$(mm_syspath /home/christian/backup-modo-monitor/rollback.log)
 
 section() { printf '\n== %s ==\n' "$*"; }
 show() {

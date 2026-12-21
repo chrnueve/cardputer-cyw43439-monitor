@@ -34,7 +34,7 @@ Uso: backup-stock.sh [--dest RUTA_NUEVA] [--dry-run]
                      [--rescue-copy | --no-rescue-copy] [--rescue-dir RUTA]
                      [--rescue-only BACKUP_EXISTENTE]
 
-Destino por defecto: /home/[user]/backup-modo-monitor/stock-AAAAMMDD-HHMMSS
+Destino por defecto: /home/christian/backup-modo-monitor/stock-AAAAMMDD-HHMMSS
 El backup real debe ejecutarlo el usuario con sudo. Incluye perfiles de
 NetworkManager que pueden contener PSK: el destino queda root:root 0700.
 Nunca copie ese backup al repositorio git.
@@ -103,10 +103,10 @@ BOOT_MOUNT=$(mm_syspath "$BOOT_MOUNT")
 RESCUE_ROOT=$(mm_syspath "$RESCUE_ROOT")
 
 if [[ -z $DEST ]]; then
-    DEST=$(mm_syspath "/home/[user]/backup-modo-monitor/stock-$(date +%Y%m%d-%H%M%S)")
+    DEST=$(mm_syspath "/home/christian/backup-modo-monitor/stock-$(date +%Y%m%d-%H%M%S)")
 fi
 [[ $DEST == /* ]] || mm_die "El destino debe ser una ruta absoluta."
-[[ $DEST != / && $DEST != /home && $DEST != /home/[user] ]] || mm_die "Destino demasiado amplio: $DEST"
+[[ $DEST != / && $DEST != /home && $DEST != /home/christian ]] || mm_die "Destino demasiado amplio: $DEST"
 
 # Los arrays guardan rutas físicas y su ruta lógica (relativa a la raíz del
 # sistema). Los manifiestos usan solo la lógica: así se pueden verificar en el
@@ -248,8 +248,8 @@ rescue_copy() {
 Rescate modo-monitor CYW43439
 =============================
 
-Caso A: el sistema arranca (consola local o [ssh] por Ethernet) pero wlan0 no.
-  1. Abra una consola como [user] y entre en la partición de arranque:
+Caso A: el sistema arranca (consola local o SSH por Ethernet) pero wlan0 no.
+  1. Abra una consola como christian y entre en la partición de arranque:
        cd /boot/firmware/modo-monitor-rescue/<este-directorio>
   2. Revise el contenido y ejecute:
        sudo sh restore.sh --dry-run

@@ -14,10 +14,7 @@ trap 'rm -rf "$STAGING"' EXIT
 
 mkdir -p "$STAGING/DEBIAN"
 mkdir -p "$STAGING/opt/modo-monitor/bin"
-mkdir -p "$STAGING/opt/modo-monitor/nexmon/firmware"
-mkdir -p "$STAGING/opt/modo-monitor/nexmon/modules"
-mkdir -p "$STAGING/opt/modo-monitor/stock/firmware"
-mkdir -p "$STAGING/opt/modo-monitor/stock/modules"
+mkdir -p "$STAGING/opt/modo-monitor/patches"
 mkdir -p "$STAGING/usr/share/cardputer-cyw43439-monitor"
 mkdir -p "$STAGING/usr/share/doc/cardputer-cyw43439-monitor"
 
@@ -37,13 +34,9 @@ for f in "$REPO_ROOT"/scripts/*; do
     install -m 0755 "$f" "$STAGING/opt/modo-monitor/bin/$(basename "$f")"
 done
 
-# Patched firmware and module.
-install -m 0644 "$FIRMWARE_BIN" "$STAGING/opt/modo-monitor/nexmon/firmware/cyfmac43439-sdio.bin"
-xz -c "$MODULE_KO" > "$STAGING/opt/modo-monitor/nexmon/modules/brcmfmac.ko.xz"
-
-# Stock artifacts for clean removal.
-install -m 0644 "$STOCK_FIRMWARE" "$STAGING/opt/modo-monitor/stock/firmware/cyfmac43439-sdio.bin"
-install -m 0644 "$STOCK_MODULE" "$STAGING/opt/modo-monitor/stock/modules/brcmfmac.ko.xz"
+# Patch used to build the module on the target machine.
+install -m 0644 "$REPO_ROOT/patches/nexmon-brcmfmac-6.18-monitor-iw-v3.patch" \
+    "$STAGING/opt/modo-monitor/patches/nexmon-brcmfmac-6.18-monitor-iw-v3.patch"
 
 # Optional nexctl binary, if available.
 if [ -f "$NEXCTL_BIN" ]; then

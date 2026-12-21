@@ -3,10 +3,14 @@ set -e
 
 PACKAGE=cardputer-cyw43439-monitor
 PAYLOAD=/opt/modo-monitor
-NEXMON_FW="$PAYLOAD/nexmon/firmware/cyfmac43439-sdio.bin"
-NEXMON_MOD="$PAYLOAD/nexmon/modules/brcmfmac.ko.xz"
-STOCK_FW="$PAYLOAD/stock/firmware/cyfmac43439-sdio.bin"
-STOCK_MOD="$PAYLOAD/stock/modules/brcmfmac.ko.xz"
+PATCH="$PAYLOAD/patches/nexmon-brcmfmac-6.18-monitor-iw-v3.patch"
+BUILD_DIR=/tmp/cardputer-cyw43439-monitor-build
+FIRMWARE_SRC=/home/christian/f1/czhax-firmware-bcm43439a0-7.95.75.bin
+MODULE_SRC_DIR=/home/christian/prawn-iw-v2/src/brcm80211
+KERNEL_HEADERS=/home/christian/f1-build/sysroot/usr/src/linux-headers-6.18.60+rpt-rpi-v8
+REF_SYMVERS=/home/christian/f1-build/sysroot/usr/src/linux-headers-6.18.60+rpt-rpi-v8/Module.symvers
+NEXMON_DRIVER=/home/christian/f1/nexmon/driver
+BACKUP=/home/christian/backup-modo-monitor/stock-20261220-170458
 KVER="$(uname -r)"
 MODULE_DIR="/lib/modules/$KVER/kernel/drivers/net/wireless/broadcom/brcm80211/brcmfmac"
 MODULE_TARGET="$MODULE_DIR/brcmfmac.ko.xz"
@@ -14,6 +18,19 @@ FIRMWARE_TARGET="/lib/firmware/cypress/cyfmac43439-sdio.bin"
 STATE_DIR="/var/lib/$PACKAGE"
 
 log() { printf '%s\n' "$*" >&2; }
+
+build_module() {
+    rm -rf "$BUILD_DIR"
+    mkdir -p "$BUILD_DIR"
+    "$PAYLOAD/bin/build-brcmfmac-native.sh" \
+        --src "$MODULE_SRC_DIR" \
+        --patch "$PATCH" \
+        --nexmon "$NEXMON_DRIVER" \
+        --out "$BUILD_DIR" \
+        --kdir "$KERNEL_HEADERS" \
+        --ref-symvers "$REF_SYMVERS"
+    [ -f "$BUILD_DIR/brcmfmac.ko" ] || { log "Module build did not produce brcmfmac.ko"; exit 1; }
+}
 
 reload_brcmfmac() {
     if command -v nmcli >/dev/null 2>&1; then
@@ -48,23 +65,37 @@ reload_brcmfmac() {
 }
 
 install_system() {
-    install -d -m 0755 "$(dirname "$MODULE_TARGET")"
-    install -m 0644 "$NEXMON_FW" "$FIRMWARE_TARGET"
-    install -m 0644 "$NEXMON_MOD" "$MODULE_TARGET"
-    if [ -x "$PAYLOAD/bin/mode-switch.sh" ]; then
-        ln -sfn /opt/modo-monitor/bin/mode-switch.sh /usr/local/bin/mode-switch
-    fi
-    depmod "$KVER"
-    reload_brcmfmac
+    [ -f "$FIRMWARE_SRC" ] || { log "Missing firmware source: $FIRMWARE_SRC"; exit 1; }
+    [ -f "$MODULE_SRC_DIR/brcmfmac/cfg80211.c" ] || { log "Missing module source tree"; exit 1; }
+    [ -f "$KERNEL_HEADERS/Makefile" ] || { log "Missing kernel headers"; exit 1; }
+    [ -f "$REF_SYMVERS" ] || { log "Missing Module.symvers"; exit 1; }
+
+    # Arm rollback before changing the running system.
+    "$PAYLOAD/bin/arm-rollback.sh" --backup "$BACKUP" --deadline 600 --yes
+
+    build_module
+
+    MODULE_KO="$BUILD_DIR/brcmfmac.ko"
+    FIRMWARE_SHA="$(sha256sum "$FIRMWARE_SRC" | awk '{print $1}')"
+    MODULE_SHA="$(sha256sum "$MODULE_KO" | awk '{print $1}')"
+
+    "$PAYLOAD/bin/install-experimental.sh" \
+        --backup "$BACKUP" \
+        --firmware "$FIRMWARE_SRC" \
+        --firmware-sha256 "$FIRMWARE_SHA" \
+        --module "$MODULE_SHA:$MODULE_KO" \
+        --yes
+
+    "$PAYLOAD/bin/confirm-ok.sh"
 }
 
 restore_stock() {
-    install -d -m 0755 "$(dirname "$MODULE_TARGET")"
-    install -m 0644 "$STOCK_FW" "$FIRMWARE_TARGET"
-    install -m 0644 "$STOCK_MOD" "$MODULE_TARGET"
-    rm -f /usr/local/bin/mode-switch
-    depmod "$KVER"
-    reload_brcmfmac
+    if [ -x "$PAYLOAD/bin/restore-stock.sh" ]; then
+        "$PAYLOAD/bin/restore-stock.sh" --backup "$BACKUP" --yes
+    else
+        log "restore-stock.sh not found; cannot restore stock automatically"
+        exit 1
+    fi
 }
 
 case "${1:-}" in
@@ -75,7 +106,7 @@ case "${1:-}" in
         restore_stock
         ;;
     purge)
-        rm -rf "$STATE_DIR" /opt/modo-monitor
+        rm -rf "$STATE_DIR" "$PAYLOAD"
         rm -f /usr/local/bin/mode-switch
         ;;
     *)

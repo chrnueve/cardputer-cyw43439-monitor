@@ -14,7 +14,7 @@ CHANNEL=6
 CAPTURE_SECS=5
 MAX_FRAMES=200
 IFACE=wlan0
-CONN="[ssid]"
+CONN="Manda Carallo"
 DELAY=2
 WAIT_SECS=30
 DRY_RUN=1
@@ -49,11 +49,11 @@ Opciones:
   --capture-secs S   segundos de captura por ciclo (1-120; por defecto 5)
   --max-frames N     frames máximos por captura (por defecto 200)
   --iface IF         interfaz WiFi (por defecto wlan0; nunca eth*)
-  --conn PERFIL      perfil de NetworkManager (por defecto "[ssid]")
+  --conn PERFIL      perfil de NetworkManager (por defecto "Manda Carallo")
   --delay S          espera entre ciclos (por defecto 2)
   --wait S           espera máxima a que wlan0 reaparezca tras un crash (30)
   --work-dir DIR     dónde guardar pcap y log (por defecto en
-                     /home/[user]/backup-modo-monitor/monitor-stability-<fecha>)
+                     /home/christian/backup-modo-monitor/monitor-stability-<fecha>)
   --yes              ejecución REAL (requiere root); sin esto solo dry-run
   --dry-run          fuerza el modo plan (por defecto)
   --no-restore-on-fail  no intenta volver a managed al salir si algo falla
@@ -119,7 +119,7 @@ TS=$(date +%Y%m%d-%H%M%S)
 LOG_FILE=""
 PCAP_DIR=""
 if ((!DRY_RUN)); then
-    WORK_DIR=${WORK_DIR:-/home/[user]/backup-modo-monitor/monitor-stability-$TS}
+    WORK_DIR=${WORK_DIR:-/home/christian/backup-modo-monitor/monitor-stability-$TS}
     install -d "$WORK_DIR"
     chmod 0700 "$WORK_DIR"
     PCAP_DIR=$WORK_DIR

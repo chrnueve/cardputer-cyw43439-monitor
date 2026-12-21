@@ -32,7 +32,7 @@ No restaura config.txt, perfiles NetworkManager ni unidades gh0st-wifi; no toca
 eth0 ni NetworkManager global.
 --from-watchdog equivale a --yes y está reservado para el servicio transitorio.
 --no-reload omite la recarga (útil para un rescate offline con --sysroot).
---allow-no-eth0 continúa aunque eth0 no tenga [ip]/16.
+--allow-no-eth0 continúa aunque eth0 no tenga 192.168.222.10/16.
 --sysroot solo se usa con MM_TEST_MODE=1 para validar en un directorio temporal.
 EOF
 }

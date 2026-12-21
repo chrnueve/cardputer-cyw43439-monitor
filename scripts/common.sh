@@ -2,7 +2,7 @@
 # Funciones comunes para los scripts de modo-monitor. No ejecutar directamente.
 # Requiere Bash; los llamadores definen DRY_RUN antes de usar las funciones.
 #
-# Modo de validación local (NUNCA en [host]):
+# Modo de validación local (NUNCA en terrycard):
 #   MM_TEST_MODE=1 SYSROOT=/tmp/fixture ./script.sh ...
 # En ese modo se omite la identidad del equipo y todas las rutas absolutas se
 # prefijan con SYSROOT. Los comandos de sistema (systemctl, modprobe, nmcli)
@@ -107,12 +107,12 @@ mm_require_host() {
     local host arch
     if mm_is_test; then
         [[ -n $SYSROOT ]] || mm_die "MM_TEST_MODE=1 exige SYSROOT (--sysroot) para no tocar el sistema real."
-        mm_warn "MM_TEST_MODE=1: se omite la identidad del equipo (validación local, nunca en [host])."
+        mm_warn "MM_TEST_MODE=1: se omite la identidad del equipo (validación local, nunca en terrycard)."
         return 0
     fi
     host=$(hostname)
     arch=$(uname -m)
-    [[ $host == [host] ]] || mm_die "Host inesperado: '$host' (se esperaba [host])."
+    [[ $host == terrycard ]] || mm_die "Host inesperado: '$host' (se esperaba terrycard)."
     [[ $arch == aarch64 ]] || mm_die "Arquitectura inesperada: '$arch' (se esperaba aarch64)."
 }
 
@@ -128,7 +128,7 @@ mm_require_root() {
 }
 
 # Comprueba que la vía de rescate Ethernet siga siendo utilizable. Si wlan0 es
-# la única conexión, descargar su driver cortaría la sesión [ssh].
+# la única conexión, descargar su driver cortaría la sesión SSH.
 mm_check_rescue_link() {
     local allow=${1:-0} state addr
     if mm_is_test; then
@@ -137,18 +137,18 @@ mm_check_rescue_link() {
     fi
     state=$(cat /sys/class/net/eth0/operstate 2>/dev/null || echo ausente)
     addr=$(ip -4 -o addr show dev eth0 2>/dev/null || true)
-    if [[ $state == up && $addr == *[ip]/16* ]]; then
+    if [[ $state == up && $addr == *192.168.222.10/16* ]]; then
         return 0
     fi
     if mm_is_dry; then
-        mm_warn "eth0 no muestra [ip]/16 (dry-run: solo aviso)."
+        mm_warn "eth0 no muestra 192.168.222.10/16 (dry-run: solo aviso)."
         return 0
     fi
     if (( allow )); then
         mm_warn "eth0 no parece la vía de rescate esperada; se continúa por --allow-no-eth0."
         return 0
     fi
-    mm_die "eth0 no tiene [ip]/16. Si wlan0 es la única vía, se perderá la sesión; use --allow-no-eth0 solo con acceso físico."
+    mm_die "eth0 no tiene 192.168.222.10/16. Si wlan0 es la única vía, se perderá la sesión; use --allow-no-eth0 solo con acceso físico."
 }
 
 # Espacio libre mínimo (en bytes) en el sistema de archivos que contiene RUTA.
@@ -259,12 +259,12 @@ mm_check_backup_identity() {
     [[ $backup_kver == "$current_kver" ]] \
         || mm_die "Kernel distinto: backup=$backup_kver actual=$current_kver"
     if mm_is_test; then
-        [[ $backup_host == "$(hostname)" || $backup_host == [host] ]] \
+        [[ $backup_host == "$(hostname)" || $backup_host == terrycard ]] \
             || mm_die "El backup pertenece a otro host: $backup_host"
-        mm_warn "MM_TEST_MODE=1: no se exige que el host local sea [host]."
+        mm_warn "MM_TEST_MODE=1: no se exige que el host local sea terrycard."
         return 0
     fi
-    [[ $backup_host == [host] ]] || mm_die "El backup pertenece a otro host: $backup_host"
+    [[ $backup_host == terrycard ]] || mm_die "El backup pertenece a otro host: $backup_host"
 }
 
 mm_check_backup_dir() {

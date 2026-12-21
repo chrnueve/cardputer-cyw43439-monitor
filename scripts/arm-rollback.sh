@@ -109,7 +109,7 @@ fi
 STATE_DIR=$(mm_syspath /var/lib/modo-monitor)
 WRAPPER="$STATE_DIR/rollback-watchdog.sh"
 STATE_FILE="$STATE_DIR/watchdog.env"
-LOG=$(mm_syspath /home/[user]/backup-modo-monitor/rollback.log)
+LOG=$(mm_syspath /home/christian/backup-modo-monitor/rollback.log)
 SYSTEMD_DIR=$(mm_syspath /etc/systemd/system)
 RUN_DIR=$(mm_syspath /run/modo-monitor)
 OK_FILE="$RUN_DIR/ok"
@@ -209,7 +209,7 @@ if [[ -e $OK_FILE ]]; then
 fi
 log "Sin $OK_FILE; comienza restauración stock."
 # --allow-no-eth0: el watchdog restaura aunque eth0 no tenga la IP esperada;
-# volver a stock importa más que conservar la sesión [ssh].
+# volver a stock importa más que conservar la sesión SSH.
 if "$RESTORE_SCRIPT" --backup "$BACKUP" --from-watchdog --allow-no-eth0 >> "$LOG" 2>&1; then
     log "Restauración stock terminada correctamente."
     sync
