@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+
+HELPER=/usr/share/cardputer-cyw43439-monitor/maintainer.sh
+
+case "$1" in
+    purge)
+        if [ -x "$HELPER" ]; then
+            "$HELPER" purge
+        else
+            rm -rf /var/lib/cardputer-cyw43439-monitor /opt/modo-monitor
+            rm -f /usr/local/bin/mode-switch
+        fi
+        ;;
+    remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+        ;;
+    *)
+        ;;
+esac
+
+exit 0

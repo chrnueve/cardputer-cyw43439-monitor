@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+
+HELPER=/usr/share/cardputer-cyw43439-monitor/maintainer.sh
+
+case "$1" in
+    remove|upgrade|deconfigure)
+        if [ -x "$HELPER" ]; then
+            "$HELPER" remove
+        fi
+        ;;
+    failed-upgrade)
+        ;;
+    *)
+        ;;
+esac
+
+exit 0

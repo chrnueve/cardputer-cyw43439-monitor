@@ -1,0 +1,14 @@
+Package: cardputer-cyw43439-monitor
+Version: 0.1.0
+Section: net
+Priority: optional
+Architecture: arm64
+Maintainer: Christian Gil <christian@christiangil.dev>
+Depends: kmod, iw, tcpdump, network-manager
+Description: Monitor mode support for CYW43439 on CardputerZero
+ Native monitor mode for the internal CYW43439 WiFi chip on
+ M5Stack CardputerZero (Linux ARM64). Includes patched firmware/module,
+ monitor on/off scripts, rollback helpers and validated stability tooling.
+ .
+ Built for kernel 6.18.60+rpt-rpi-v8. No proprietary firmware blobs are
+ distributed outside the package's own payload.

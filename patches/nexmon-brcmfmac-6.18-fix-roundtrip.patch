@@ -1,0 +1,487 @@
+--- a/brcmfmac/core.c	2026-10-30 13:06:41.000000000 +0100
++++ b/brcmfmac/core.c	2026-12-20 20:45:25.922231566 +0100
+@@ -30,6 +30,27 @@
+ #include "pcie.h"
+ #include "common.h"
+ 
++/* NEXMON */
++#include <linux/if_arp.h>
++#include <linux/netlink.h>
++#include "nexmon_ioctls.h"
++#include "defs.h"
++#include "sdio.h"
++
++/* NEXMON */
++#define NETLINK_USER                     31
++#define NEXUDP_IOCTL                      0
++
++#define MONITOR_DISABLED  0
++#define MONITOR_IEEE80211 1
++#define MONITOR_RADIOTAP  2
++#define MONITOR_LOG_ONLY  3
++#define MONITOR_DROP_FRM  4
++#define MONITOR_IPV4_UDP  5
++
++/* NEXMON: firmware ioctl that injects one radiotap-prefixed 802.11 frame */
++#define NEXMON_C_INJECT_FRAME 408
++
+ #define MAX_WAIT_FOR_8021X_TX			msecs_to_jiffies(950)
+ 
+ #define BRCMF_BSSIDX_INVALID			-1
+@@ -64,6 +85,66 @@
+ 	s8 rxpwr[4];
+ } __packed;
+ 
++ /*NEXMON*/
++static struct netlink_kernel_cfg cfg = {0};
++static struct sock *nl_sock = NULL;
++static struct net_device *ndev_global = NULL;
++
++ struct nexudp_header {
++    char nex[3];
++    char type;
++    int securitycookie;
++} __attribute__((packed));
++
++ struct nexudp_ioctl_header {
++    struct nexudp_header nexudphdr;
++    unsigned int cmd;
++    unsigned int set;
++    char payload[1];
++} __attribute__((packed));
++
++ static void
++nexmon_nl_ioctl_handler(struct sk_buff *skb)
++{
++    struct nlmsghdr *nlh = (struct nlmsghdr *) skb->data;
++    struct nexudp_ioctl_header *frame = (struct nexudp_ioctl_header *) nlmsg_data(nlh);
++    struct brcmf_if *ifp = ndev_global ? netdev_priv(ndev_global) : NULL;
++    struct sk_buff *skb_out;
++    struct nlmsghdr *nlh_tx;
++
++    if (!ifp || !nl_sock)
++        return;
++
++    if (nlmsg_len(nlh) < sizeof(struct nexudp_ioctl_header) ||
++        memcmp(frame->nexudphdr.nex, "NEX", 3)) {
++        brcmf_err("NEXMON: %s: invalid nexudp_ioctl_header\n", __FUNCTION__);
++        return;
++    }
++
++    if (frame->nexudphdr.type != NEXUDP_IOCTL) {
++        brcmf_err("NEXMON: %s: invalid frame type\n", __FUNCTION__);
++        return;
++    }
++
++    if (frame->set) {
++        brcmf_fil_cmd_data_set(ifp, frame->cmd, frame->payload,
++                               nlmsg_len(nlh) - sizeof(struct nexudp_ioctl_header) + sizeof(char));
++        skb_out = nlmsg_new(4, 0);
++        nlh_tx = nlmsg_put(skb_out, 0, 0, NLMSG_DONE, 4, 0);
++        NETLINK_CB(skb_out).dst_group = 0; /* not in mcast group */
++        memcpy(nlmsg_data(nlh_tx), "ACK", 4);
++        nlmsg_unicast(nl_sock, skb_out, nlh->nlmsg_pid);
++    } else {
++        brcmf_fil_cmd_data_get(ifp, frame->cmd, frame->payload,
++                               nlmsg_len(nlh) - sizeof(struct nexudp_ioctl_header) + sizeof(char));
++        skb_out = nlmsg_new(nlmsg_len(nlh), 0);
++        nlh_tx = nlmsg_put(skb_out, 0, 0, NLMSG_DONE, nlmsg_len(nlh), 0);
++        NETLINK_CB(skb_out).dst_group = 0; /* not in mcast group */
++        memcpy(nlmsg_data(nlh_tx), frame, nlmsg_len(nlh));
++        nlmsg_unicast(nl_sock, skb_out, nlh->nlmsg_pid);
++    }
++}
++
+ char *brcmf_ifname(struct brcmf_if *ifp)
+ {
+ 	if (!ifp)
+@@ -652,6 +733,11 @@
+ 		  ifp->mac_addr);
+ 	ndev = ifp->ndev;
+ 
++	/* NEXMON: keep netlink ioctl target on the primary (non-monitor) interface.
++	 * Monitor vif type may still be unset at attach time, so check wdev.iftype. */
++	if (!ifp->vif || ifp->vif->wdev.iftype != NL80211_IFTYPE_MONITOR)
++		ndev_global = ndev;
++
+ 	/* set appropriate operations */
+ 	ndev->netdev_ops = &brcmf_netdev_ops_pri;
+ 
+@@ -713,11 +799,23 @@
+ 		bphy_err(drvr, "BRCMF_C_GET_MONITOR error (%d)\n", err);
+ 		return err;
+ 	} else if (monitor) {
+-		bphy_err(drvr, "Monitor mode is already enabled\n");
+-		return -EEXIST;
++		/* NEXMON: stale monitor state from a previous cycle; reset before applying. */
++		u32 off = 0;
++		brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_MONITOR, off);
++	}
++
++	/* NEXMON: the nexmon firmware patch expects 1 (802.11) or 2 (radiotap) */
++	switch (ndev->type) {
++	case ARPHRD_IEEE80211_RADIOTAP:
++		monitor = MONITOR_RADIOTAP;
++		break;
++	case ARPHRD_IEEE80211:
++		monitor = MONITOR_IEEE80211;
++		break;
++	default:
++		monitor = MONITOR_DISABLED;
+ 	}
+ 
+-	monitor = 3;
+ 	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_MONITOR, monitor);
+ 	if (err)
+ 		bphy_err(drvr, "BRCMF_C_SET_MONITOR error (%d)\n", err);
+@@ -742,11 +840,68 @@
+ 	return err;
+ }
+ 
++struct nexmon_tx_frame {
++	struct list_head list;
++	u32 ifidx;
++	u32 len;
++	u8 data[];
++};
++
++static LIST_HEAD(nexmon_tx_pending);
++static DEFINE_SPINLOCK(nexmon_tx_lock);
++static struct work_struct nexmon_tx_work;
++static struct brcmf_pub *nexmon_tx_drvr;
++
++static void
++nexmon_tx_worker(struct work_struct *work)
++{
++	struct nexmon_tx_frame *f, *tmp;
++	LIST_HEAD(local);
++
++	spin_lock_bh(&nexmon_tx_lock);
++	list_splice_init(&nexmon_tx_pending, &local);
++	spin_unlock_bh(&nexmon_tx_lock);
++
++	list_for_each_entry_safe(f, tmp, &local, list) {
++		struct brcmf_if *ifp = brcmf_get_ifp(nexmon_tx_drvr, f->ifidx);
++
++		if (ifp)
++			brcmf_fil_cmd_data_set(ifp, NEXMON_C_INJECT_FRAME,
++					       f->data, f->len);
++		list_del(&f->list);
++		kfree(f);
++	}
++}
++
+ static netdev_tx_t brcmf_net_mon_start_xmit(struct sk_buff *skb,
+ 					    struct net_device *ndev)
+ {
++	struct brcmf_if *ifp = netdev_priv(ndev);
++	struct nexmon_tx_frame *f;
++
++	ndev->stats.tx_packets++;
++	ndev->stats.tx_bytes += skb->len;
++
++	if (skb->len == 0 || skb->len > BRCMF_DCMD_MAXLEN)
++		goto drop;
++
++	f = kmalloc(sizeof(*f) + skb->len, GFP_ATOMIC);
++	if (!f)
++		goto drop;
++	f->ifidx = ifp->ifidx;
++	f->len = skb->len;
++	memcpy(f->data, skb->data, skb->len);
++
++	nexmon_tx_drvr = ifp->drvr;
++	spin_lock(&nexmon_tx_lock);
++	list_add_tail(&f->list, &nexmon_tx_pending);
++	spin_unlock(&nexmon_tx_lock);
++	schedule_work(&nexmon_tx_work);
+ 	dev_kfree_skb_any(skb);
++	return NETDEV_TX_OK;
+ 
++drop:
++	dev_kfree_skb_any(skb);
+ 	return NETDEV_TX_OK;
+ }
+ 
+@@ -969,6 +1124,13 @@
+ {
+ 	if (!ifp || WARN_ON(ifp->drvr->iflist[ifp->bsscfgidx] != ifp))
+ 		return;
++	/* NEXMON */
++	if (ndev_global == ifp->ndev)
++		ndev_global = NULL;
++
++	/* NEXMON: drop the monitor bookkeeping before the ifp is freed */
++	if (ifp->drvr->mon_if == ifp)
++		ifp->drvr->mon_if = NULL;
+ 	brcmf_dbg(TRACE, "Enter, bsscfgidx=%d, ifidx=%d\n", ifp->bsscfgidx,
+ 		  ifp->ifidx);
+ 	brcmf_proto_del_if(ifp->drvr, ifp);
+@@ -1621,6 +1783,16 @@
+ 	err = brcmf_pcie_register();
+ 	if (err)
+ 		goto error_pcie_register;
++
++	/* NEXMON netlink init */
++	INIT_WORK(&nexmon_tx_work, nexmon_tx_worker);
++	cfg.input = nexmon_nl_ioctl_handler;
++	nl_sock = netlink_kernel_create(&init_net, NETLINK_USER, &cfg);
++	if (!nl_sock) {
++		brcmf_err("NEXMON: %s: Error creating netlink socket\n", __FUNCTION__);
++		return -1;
++	}
++
+ 	return 0;
+ 
+ error_pcie_register:
+@@ -1632,6 +1804,12 @@
+ 
+ void __exit brcmf_core_exit(void)
+ {
++	/* NEXMON */
++	if (nl_sock) {
++		netlink_kernel_release(nl_sock);
++		nl_sock = NULL;
++	}
++
+ 	brcmf_sdio_exit();
+ 	brcmf_usb_exit();
+ 	brcmf_pcie_exit();
+--- a/brcmfmac/cfg80211.c	2026-10-30 13:06:41.000000000 +0100
++++ b/brcmfmac/cfg80211.c	2026-12-20 20:45:25.922231566 +0100
+@@ -5,6 +5,8 @@
+ 
+ /* Toplevel file. Relies on dhd_linux.c to send commands to the dongle. */
+ 
++#define NEXMON_MON_IF
++
+ #include <linux/kernel.h>
+ #include <linux/etherdevice.h>
+ #include <linux/module.h>
+@@ -526,6 +528,18 @@
+ 		params.iftype_num[pos->wdev.iftype]++;
+ 
+ 	params.iftype_num[new_type]++;
++
++#ifdef NEXMON_MON_IF
++	//Return not supported if hostapd tries to add a second monitor interface
++	if (new_type == NL80211_IFTYPE_MONITOR) {
++		brcmf_err("Attempt to add a MONITOR interface...\n");
++		if (params.iftype_num[new_type] > 1) {
++			brcmf_err("... there is already a monitor interface, returning EOPNOTSUPP\n");
++			return -EOPNOTSUPP;
++		}
++	}
++#endif
++
+ 	return cfg80211_check_combinations(cfg->wiphy, &params);
+ }
+ 
+@@ -908,48 +922,72 @@
+ 					      const char *name)
+ {
+ 	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
++	struct brcmf_pub *drvr = cfg->pub;
++	struct brcmf_if *ifp = netdev_priv(cfg_to_ndev(cfg));
+ 	struct brcmf_cfg80211_vif *vif;
+-	struct net_device *ndev;
+-	struct brcmf_if *ifp;
+ 	int err;
+ 
++	brcmf_dbg(TRACE, "enter: %s\n", name);
++
+ 	if (cfg->pub->mon_if) {
+ 		err = -EEXIST;
+ 		goto err_out;
+ 	}
+ 
++	if (brcmf_cfg80211_vif_event_armed(cfg))
++		return ERR_PTR(-EBUSY);
++
+ 	vif = brcmf_alloc_vif(cfg, NL80211_IFTYPE_MONITOR);
+ 	if (IS_ERR(vif)) {
+ 		err = PTR_ERR(vif);
+ 		goto err_out;
+ 	}
+ 
+-	ndev = alloc_netdev(sizeof(*ifp), name, NET_NAME_UNKNOWN, ether_setup);
+-	if (!ndev) {
+-		err = -ENOMEM;
++	brcmf_cfg80211_arm_vif_event(cfg, vif);
++
++	/* create the monitor interface inside the firmware */
++	err = brcmf_cfg80211_request_ap_if(ifp);
++	if (err) {
++		brcmf_cfg80211_arm_vif_event(cfg, NULL);
+ 		goto err_free_vif;
+ 	}
+-	ndev->type = ARPHRD_IEEE80211_RADIOTAP;
+-	ndev->ieee80211_ptr = &vif->wdev;
+-	ndev->needs_free_netdev = true;
+-	ndev->priv_destructor = brcmf_cfg80211_free_netdev;
+-	SET_NETDEV_DEV(ndev, wiphy_dev(cfg->wiphy));
+ 
+-	ifp = netdev_priv(ndev);
+-	ifp->vif = vif;
+-	ifp->ndev = ndev;
+-	ifp->drvr = cfg->pub;
++	/* wait for firmware event */
++	err = brcmf_cfg80211_wait_vif_event(cfg, BRCMF_E_IF_ADD,
++					    BRCMF_VIF_EVENT_TIMEOUT);
++	brcmf_cfg80211_arm_vif_event(cfg, NULL);
++	if (!err) {
++		bphy_err(drvr, "timeout occurred\n");
++		err = -EIO;
++		goto err_free_vif;
++	}
+ 
+-	vif->ifp = ifp;
+-	vif->wdev.netdev = ndev;
++	/* interface created in firmware */
++	ifp = vif->ifp;
++	if (!ifp) {
++		bphy_err(drvr, "no if pointer provided\n");
++		err = -ENOENT;
++		goto err_free_vif;
++	}
++
++	strscpy(ifp->ndev->name, name, sizeof(ifp->ndev->name));
+ 
+ 	err = brcmf_net_mon_attach(ifp);
+ 	if (err) {
+-		brcmf_err("Failed to attach %s device\n", ndev->name);
+-		free_netdev(ndev);
++		bphy_err(drvr, "Registering netdevice failed\n");
+ 		goto err_free_vif;
+ 	}
+ 
++	/* brcmf_net_attach() sets this for normal interfaces; without it the vif
++	 * is never removed from cfg->vif_list when the netdev is freed, which
++	 * makes every following monitor add fail with -EOPNOTSUPP */
++	ifp->ndev->priv_destructor = brcmf_cfg80211_free_netdev;
++
++	/* mark the netdev as a radiotap monitor so brcmf_net_mon_open asks the
++	 * firmware for monitor mode 2 (radiotap headers) */
++	ifp->ndev->type = ARPHRD_IEEE80211_RADIOTAP;
++	ifp->ndev->ieee80211_ptr->iftype = NL80211_IFTYPE_MONITOR;
++
+ 	cfg->pub->mon_if = ifp;
+ 
+ 	return &vif->wdev;
+@@ -957,22 +995,10 @@
+ err_free_vif:
+ 	brcmf_free_vif(vif);
+ err_out:
++	bphy_err(drvr, "add monitor iface %s failed: err=%d\n", name, err);
+ 	return ERR_PTR(err);
+ }
+ 
+-static int brcmf_mon_del_vif(struct wiphy *wiphy, struct wireless_dev *wdev)
+-{
+-	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
+-	struct net_device *ndev = wdev->netdev;
+-
+-	ndev->netdev_ops->ndo_stop(ndev);
+-
+-	brcmf_net_detach(ndev, true);
+-
+-	cfg->pub->mon_if = NULL;
+-
+-	return 0;
+-}
+ 
+ static struct wireless_dev *brcmf_cfg80211_add_iface(struct wiphy *wiphy,
+ 						     const char *name,
+@@ -1022,6 +1048,25 @@
+ 	return wdev;
+ }
+ 
++#ifdef NEXMON_MON_IF
++static int
++brcmf_cfg80211_nexmon_set_channel(struct wiphy *wiphy, struct net_device *ndev,
++				  struct cfg80211_chan_def *chandef)
++{
++	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
++	struct brcmf_if *ifp = netdev_priv(ndev ? ndev : cfg_to_ndev(cfg));
++	s32 err;
++	u16 chanspec;
++
++	chanspec = chandef_to_chanspec(&cfg->d11inf, chandef);
++	err = brcmf_fil_iovar_int_set(ifp, "chanspec", chanspec);
++	if (err < 0)
++		bphy_err(cfg->pub, "Set Channel failed: chspec=%d, %d\n", chanspec, err);
++
++	return err;
++}
++#endif
++
+ static void brcmf_scan_config_mpc(struct brcmf_if *ifp, int mpc)
+ {
+ 	if (brcmf_feat_is_quirk_enabled(ifp, BRCMF_FEAT_QUIRK_NEED_MPC))
+@@ -1322,8 +1367,9 @@
+ 	case NL80211_IFTYPE_WDS:
+ 	case NL80211_IFTYPE_MESH_POINT:
+ 		return -EOPNOTSUPP;
++#ifdef NEXMON_MON_IF
+ 	case NL80211_IFTYPE_MONITOR:
+-		return brcmf_mon_del_vif(wiphy, wdev);
++#endif
+ 	case NL80211_IFTYPE_STATION:
+ 	case NL80211_IFTYPE_AP:
+ 		return brcmf_cfg80211_del_apsta_iface(wiphy, wdev);
+@@ -1389,8 +1435,33 @@
+ 		bphy_err(drvr, "iface validation failed: err=%d\n", err);
+ 		return err;
+ 	}
++#ifdef NEXMON_MON_IF
++	if (type == NL80211_IFTYPE_MONITOR) {
++		ndev->type = ARPHRD_IEEE80211_RADIOTAP;
++		drvr->mon_if = ifp;
++	} else {
++		/* leaving monitor: restore ethernet type and clear monitor bookkeeping */
++		if (ndev->type != ARPHRD_ETHER)
++			ndev->type = ARPHRD_ETHER;
++		if (drvr->mon_if == ifp)
++			drvr->mon_if = NULL;
++		/* best-effort: disable firmware monitor before switching to STA/AP */
++		{
++			s32 mon_enabled = 0;
++			if (brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_MONITOR, &mon_enabled) == 0 &&
++			    mon_enabled) {
++				u32 off = 0;
++				brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_MONITOR, off);
++			}
++		}
++	}
++#endif
+ 	switch (type) {
+ 	case NL80211_IFTYPE_MONITOR:
++#ifdef NEXMON_MON_IF
++		infra = 1;
++		break;
++#endif
+ 	case NL80211_IFTYPE_WDS:
+ 		bphy_err(drvr, "type (%d) : currently we do not support this type\n",
+ 			 type);
+@@ -6021,6 +6092,9 @@
+ 	.crit_proto_start = brcmf_cfg80211_crit_proto_start,
+ 	.crit_proto_stop = brcmf_cfg80211_crit_proto_stop,
+ 	.tdls_oper = brcmf_cfg80211_tdls_oper,
++#ifdef NEXMON_MON_IF
++	.set_monitor_channel = brcmf_cfg80211_nexmon_set_channel,
++#endif
+ 	.update_connect_params = brcmf_cfg80211_update_conn_params,
+ 	.set_pmk = brcmf_cfg80211_set_pmk,
+ 	.del_pmk = brcmf_cfg80211_del_pmk,
+@@ -7479,7 +7553,11 @@
+ 	bool mon_flag, mbss, p2p, rsdb, mchan;
+ 	int i, c, n_combos, n_limits;
+ 
++#ifdef NEXMON_MON_IF
++	mon_flag = true;
++#else
+ 	mon_flag = brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MONITOR_FLAG);
++#endif
+ 	mbss = brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MBSS);
+ 	p2p = brcmf_feat_is_enabled(ifp, BRCMF_FEAT_P2P);
+ 	rsdb = brcmf_feat_is_enabled(ifp, BRCMF_FEAT_RSDB);
