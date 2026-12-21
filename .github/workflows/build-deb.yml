@@ -1,0 +1,51 @@
+name: Build Debian package
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-deb:
+    name: Build .deb
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build package
+        env:
+          REPO_ROOT: ${{ github.workspace }}
+          OUTPUT: ${{ github.workspace }}/cardputer-cyw43439-monitor_${{ github.ref_name }}_arm64.deb
+        run: |
+          set -eu
+          chmod +x scripts/build-deb.sh
+          ./scripts/build-deb.sh
+
+      - name: Validate package
+        run: |
+          set -eu
+          DEB="$(ls ./*.deb | head -n 1)"
+          dpkg-deb --info "$DEB"
+          dpkg-deb --contents "$DEB"
+          for script in packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm packaging/debian/maintainer.sh; do
+            sh -n "$script"
+          done
+          test "$(dpkg-deb --field "$DEB" Package)" = "cardputer-cyw43439-monitor"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cardputer-cyw43439-monitor-deb
+          path: ./*.deb
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ./*.deb
+          generate_release_notes: true
